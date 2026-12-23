@@ -11,6 +11,16 @@ filesystem scans whenever notifications are incomplete. Raw filename bytes are a
 invalid UTF-8 names are preserved and never dropped. The desktop UI is built with Rune and keeps
 all filesystem, scanning, persistence, preview and query work off the UI thread.
 
+## Screenshots
+
+| Main results window | Thumbnail grid |
+| --- | --- |
+| ![LeapSearch main results window](docs/screenshots/main-window.png) | ![LeapSearch thumbnail grid view](docs/screenshots/thumbnail-grid.png) |
+
+| Options — appearance and themes | Options — interface settings | Options — folders and schedules |
+| --- | --- | --- |
+| ![Options appearance and theme controls](docs/screenshots/options-appearance.png) | ![Options interface settings](docs/screenshots/options-ui.png) | ![Options folders and rescan schedules](docs/screenshots/options-folders.png) |
+
 ## Features
 
 - **Fast filename and path search** with live indexing, background scanning and reconciliation.
