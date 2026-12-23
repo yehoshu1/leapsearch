@@ -27,8 +27,12 @@ if command -v apt-get >/dev/null 2>&1; then
 elif command -v dnf >/dev/null 2>&1; then
   log "Installing dependencies with dnf (Fedora/RHEL family)"
   "${SUDO[@]}" dnf install -y \
-    ca-certificates curl git gcc gcc-c++ make glibc-devel binutils pkgconf-pkg-config \
+    ca-certificates git gcc gcc-c++ make glibc-devel binutils pkgconf-pkg-config \
     desktop-file-utils rpm-build
+  if ! command -v curl >/dev/null 2>&1; then
+    # RHEL-family images often provide curl-minimal, which conflicts with curl.
+    "${SUDO[@]}" dnf install -y curl || "${SUDO[@]}" dnf install -y curl-minimal || true
+  fi
   # Optional runtime/build helpers: package names vary slightly between releases
   # (for example RHEL 9 may need CRB/EPEL enabled for wayland-devel or patchelf).
   "${SUDO[@]}" dnf install -y \
