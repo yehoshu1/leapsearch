@@ -1,0 +1,17 @@
+Package: leapsearch
+Version: @VERSION@
+Section: utils
+Priority: optional
+Architecture: @ARCH@
+Installed-Size: @INSTALLED_SIZE@
+Maintainer: @MAINTAINER@
+Depends: libc6 (>= 2.35), libgcc-s1, libxkbcommon0, libwayland-client0, libvulkan1, desktop-file-utils, hicolor-icon-theme
+Recommends: mesa-vulkan-drivers
+Description: fast local filename and path search for Linux desktops
+ LeapSearch indexes local filenames and paths using a compact snapshot-backed
+ index, watches configured roots with inotify and reconciles against fresh
+ filesystem traversals whenever notifications are incomplete.
+ .
+ The Rune desktop interface provides Everything-style menus, virtual result
+ lists, thumbnail grids, a preview pane and options dialogs. Raw filename
+ bytes are authoritative and invalid UTF-8 names are preserved.

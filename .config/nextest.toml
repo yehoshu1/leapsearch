@@ -1,0 +1,6 @@
+# Keep inotify instance usage bounded: many desktop sessions share the
+# per-user `fs.inotify.max_user_instances` limit, and the monitor/fixture
+# tests each open real per-root inotify instances.
+[profile.default]
+test-threads = 1
+slow-timeout = { period = "30s", terminate-after = 4 }

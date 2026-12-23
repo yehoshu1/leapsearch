@@ -1,0 +1,161 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  prepare:
+    name: Prepare release metadata
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Verify tag matches Cargo.toml version
+        id: meta
+        run: |
+          set -euo pipefail
+          VERSION="$(awk -F'"' '/^version = / {print $2; exit}' Cargo.toml)"
+          if [ "v${VERSION}" != "${GITHUB_REF_NAME}" ]; then
+            echo "Tag ${GITHUB_REF_NAME} does not match Cargo.toml version v${VERSION}" >&2
+            exit 1
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "Building LeapSearch v${VERSION} for Linux x86_64"
+
+  build:
+    name: Build ${{ matrix.id }}
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: linux-deb-tarball
+            image: ubuntu:22.04
+            artifact: linux-deb-tarball
+            build: ./packaging/build-deb.sh && ./packaging/build-tarball.sh
+            files: |
+              dist/*.deb
+              dist/*.tar.gz
+          - id: linux-appimage
+            image: almalinux:9
+            artifact: linux-appimage
+            build: ./packaging/build-appimage.sh
+            files: dist/*.AppImage
+          - id: linux-rpm-fedora
+            image: fedora:latest
+            artifact: linux-rpm-fedora
+            build: ./packaging/build-rpm.sh fedora
+            files: dist/*.rpm
+          - id: linux-rpm-el9
+            image: almalinux:9
+            artifact: linux-rpm-el9
+            build: ./packaging/build-rpm.sh el9
+            files: dist/*.rpm
+          - id: linux-rpm-opensuse
+            image: opensuse/tumbleweed
+            artifact: linux-rpm-opensuse
+            build: ./packaging/build-rpm.sh opensuse
+            files: dist/*.rpm
+          - id: linux-arch
+            image: archlinux:latest
+            artifact: linux-arch
+            build: ./packaging/build-arch.sh
+            files: dist/*.pkg.tar.zst
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build ${{ matrix.id }} in ${{ matrix.image }}
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/src" \
+            -w /src \
+            -e CARGO_TERM_COLOR=always \
+            "${{ matrix.image }}" \
+            bash -lc 'set -euo pipefail; ./scripts/install-linux-deps.sh && ./scripts/install-rust.sh && ${{ matrix.build }} && version="$(./target/release/leapsearch-ui --version)" && echo "$version" && test "$version" = "leapsearch-ui ${{ needs.prepare.outputs.version }}"'
+
+      - name: Upload ${{ matrix.artifact }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.files }}
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: [prepare, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Download all packages
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate checksums
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp)"
+          (
+            cd dist
+            find . -maxdepth 1 -type f ! -name SHA256SUMS ! -name '*.sha256' -printf '%f\n' \
+              | sort | xargs sha256sum
+          ) > "$tmp"
+          mv "$tmp" dist/SHA256SUMS
+          cat dist/SHA256SUMS
+          ls -lh dist
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: LeapSearch v${{ needs.prepare.outputs.version }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          body: |
+            Linux x86_64 release of **LeapSearch v${{ needs.prepare.outputs.version }}**.
+
+            ### Install
+
+            | Artifact | Distribution | Install |
+            |---|---|---|
+            | `leapsearch_${{ needs.prepare.outputs.version }}-1_amd64.deb` | Ubuntu 22.04+ · Debian 12+ · Linux Mint · Pop!_OS | `sudo apt install ./leapsearch_${{ needs.prepare.outputs.version }}-1_amd64.deb` |
+            | `leapsearch-${{ needs.prepare.outputs.version }}-1.fedora.x86_64.rpm` | Fedora | `sudo dnf install ./leapsearch-${{ needs.prepare.outputs.version }}-1.fedora.x86_64.rpm` |
+            | `leapsearch-${{ needs.prepare.outputs.version }}-1.el9.x86_64.rpm` | RHEL 9 · Rocky 9 · AlmaLinux 9 | `sudo dnf install ./leapsearch-${{ needs.prepare.outputs.version }}-1.el9.x86_64.rpm` |
+            | `leapsearch-${{ needs.prepare.outputs.version }}-1.opensuse.x86_64.rpm` | openSUSE Tumbleweed | `sudo zypper install ./leapsearch-${{ needs.prepare.outputs.version }}-1.opensuse.x86_64.rpm` |
+            | `leapsearch-${{ needs.prepare.outputs.version }}-1-x86_64.pkg.tar.zst` | Arch Linux · Manjaro | `sudo pacman -U ./leapsearch-${{ needs.prepare.outputs.version }}-1-x86_64.pkg.tar.zst` |
+            | `LeapSearch-${{ needs.prepare.outputs.version }}-x86_64.AppImage` | Any glibc 2.34+ distro with Vulkan | `chmod +x LeapSearch-${{ needs.prepare.outputs.version }}-x86_64.AppImage && ./LeapSearch-${{ needs.prepare.outputs.version }}-x86_64.AppImage` |
+            | `leapsearch-${{ needs.prepare.outputs.version }}-x86_64-linux.tar.gz` | Portable fallback | extract and run `./leapsearch-ui` |
+            | `SHA256SUMS` | All artifacts | `sha256sum -c SHA256SUMS` |
+
+            ### Notes
+
+            - A Wayland or X11 session with a working Vulkan driver is required to run the GUI.
+            - The AppImage is built on AlmaLinux 9 (glibc 2.34) and bundles the app and non-system libraries, but uses the host display stack and Vulkan driver. If FUSE is unavailable, run it with `--appimage-extract-and-run`.
+            - Native packages are built inside their matching distribution containers so library dependencies match that distribution's package names.
+            - See [README.md](https://github.com/yehoshu1/leapsearch/blob/main/README.md) for per-distro build instructions and configuration details.
+          files: |
+            dist/*.deb
+            dist/*.rpm
+            dist/*.pkg.tar.zst
+            dist/*.AppImage
+            dist/*.tar.gz
+            dist/SHA256SUMS

@@ -1,0 +1,21 @@
+[package]
+name = "leapsearch-query"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+leapsearch-types.workspace = true
+leapsearch-index.workspace = true
+regex.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+
+[[bench]]
+name = "query"
+harness = false
+
+[lints]
+workspace = true

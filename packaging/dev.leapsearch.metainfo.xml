@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>dev.leapsearch</id>
+  <name>LeapSearch</name>
+  <summary>Fast local filename and path search</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>LicenseRef-MITNC-1.0</project_license>
+  <description>
+    <p>
+      LeapSearch is a fast local filename and path search application for Linux desktops.
+      It keeps an in-memory index backed by validated on-disk snapshots, watches configured
+      folders with inotify, and reconciles against fresh filesystem scans when notifications
+      are incomplete.
+    </p>
+    <p>
+      It provides Everything-style menus and context menus, virtualised result lists,
+      thumbnail grids, a preview pane, configurable global and app shortcuts, app-wide
+      color themes and dark/light appearance, and comprehensive search syntax including
+      wildcards, regular expressions, fuzzy matching and metadata filters.
+    </p>
+    <p>
+      Raw filename bytes are authoritative: invalid UTF-8 names are preserved and never
+      dropped. All scanning, monitoring, persistence, preview and query work runs off the
+      UI thread.
+    </p>
+  </description>
+  <launchable type="desktop-id">leapsearch.desktop</launchable>
+  <provides>
+    <binary>leapsearch-ui</binary>
+  </provides>
+  <categories>
+    <category>Utility</category>
+    <category>FileTools</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+</component>

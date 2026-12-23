@@ -1,0 +1,63 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/leapsearch-types",
+    "crates/leapsearch-fs",
+    "crates/leapsearch-index",
+    "crates/leapsearch-persist",
+    "crates/leapsearch-monitor",
+    "crates/leapsearch-query",
+    "crates/leapsearch-app",
+    "crates/leapsearch-ui",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license-file = "LICENSE"
+rust-version = "1.88"
+
+[workspace.dependencies]
+leapsearch-types = { path = "crates/leapsearch-types" }
+leapsearch-fs = { path = "crates/leapsearch-fs" }
+leapsearch-index = { path = "crates/leapsearch-index" }
+leapsearch-persist = { path = "crates/leapsearch-persist" }
+leapsearch-monitor = { path = "crates/leapsearch-monitor" }
+leapsearch-query = { path = "crates/leapsearch-query" }
+leapsearch-app = { path = "crates/leapsearch-app" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "99f0edf5cac49dbeac13347bb87465b489cfbf1f" }
+rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "99f0edf5cac49dbeac13347bb87465b489cfbf1f" }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "99f0edf5cac49dbeac13347bb87465b489cfbf1f", default-features = false, features = ["extra-widgets"] }
+anomaly-rune-ui = { git = "https://github.com/anomalyco/anomaly-rune-ui", rev = "d55f968532286f57821e230575e166c3fcd4f44a" }
+rustix = { version = "1.1", features = ["fs", "event", "pipe", "process", "time", "net"] }
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+tempfile = "3"
+regex = "1"
+unicode-normalization = "0.1"
+criterion = "0.8"
+jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tz-fat", "tzdb-zoneinfo", "tzdb-concatenated", "perf-inline"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+dbg_macro = "deny"
+todo = "warn"
+
+[workspace.lints.cargo]
+unused_dependencies = "allow"
+
+# Full debug info for the Rune dependency tree can exceed this machine's RAM.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.test]
+debug = "line-tables-only"
+
+[profile.test.package."*"]
+debug = false

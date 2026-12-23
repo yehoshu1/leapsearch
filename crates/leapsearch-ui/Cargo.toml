@@ -1,0 +1,20 @@
+[package]
+name = "leapsearch-ui"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+leapsearch-app.workspace = true
+leapsearch-types.workspace = true
+rune.workspace = true
+anomaly-rune-ui.workspace = true
+rune-theme-opencode.workspace = true
+rune-kit.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

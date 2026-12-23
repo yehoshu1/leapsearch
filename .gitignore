@@ -1,0 +1,6 @@
+/target
+/dist
+*.AppImage
+*.deb
+*.rpm
+*.pkg.tar.zst

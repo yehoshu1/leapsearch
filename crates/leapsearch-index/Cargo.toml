@@ -1,0 +1,19 @@
+[package]
+name = "leapsearch-index"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+leapsearch-types.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+
+[[bench]]
+name = "layout"
+harness = false
+
+[lints]
+workspace = true

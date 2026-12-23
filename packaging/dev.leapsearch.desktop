@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=LeapSearch
+Comment=Fast local filename and path search
+Exec=leapsearch-ui
+Icon=dev.leapsearch
+Terminal=false
+StartupWMClass=dev.leapsearch
+Categories=Utility;FileTools;
+StartupNotify=true
+X-GNOME-UsesNotifications=true
+X-GNOME-UsesNotificationsUrgent=false
