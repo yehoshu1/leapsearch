@@ -13,6 +13,7 @@ leapsearch-persist.workspace = true
 leapsearch-monitor.workspace = true
 leapsearch-query.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 toml.workspace = true
 rustix.workspace = true
 jiff.workspace = true

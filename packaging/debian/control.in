@@ -5,8 +5,8 @@ Priority: optional
 Architecture: @ARCH@
 Installed-Size: @INSTALLED_SIZE@
 Maintainer: @MAINTAINER@
-Depends: libc6 (>= 2.35), libgcc-s1, libxkbcommon0, libwayland-client0, libvulkan1, desktop-file-utils, hicolor-icon-theme
-Recommends: mesa-vulkan-drivers
+Depends: libc6 (>= 2.35), libgcc-s1, libxkbcommon0, libwayland-client0, libvulkan1, desktop-file-utils, hicolor-icon-theme, curl
+Recommends: mesa-vulkan-drivers, pkexec | policykit-1
 Description: fast local filename and path search for Linux desktops
  LeapSearch indexes local filenames and paths using a compact snapshot-backed
  index, watches configured roots with inotify and reconciles against fresh

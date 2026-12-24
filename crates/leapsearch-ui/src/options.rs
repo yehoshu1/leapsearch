@@ -27,6 +27,7 @@ use crate::commands;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OptionsPage {
     Ui,
+    Updates,
     Home,
     Search,
     Results,
@@ -48,6 +49,7 @@ impl OptionsPage {
     pub fn id(self) -> &'static str {
         match self {
             Self::Ui => "ui",
+            Self::Updates => "updates",
             Self::Home => "home",
             Self::Search => "search",
             Self::Results => "results",
@@ -69,6 +71,7 @@ impl OptionsPage {
     pub fn label(self) -> &'static str {
         match self {
             Self::Ui => "UI",
+            Self::Updates => "Updates",
             Self::Home => "Home",
             Self::Search => "Search",
             Self::Results => "Results",
@@ -459,6 +462,7 @@ impl OptionsState {
         };
         match self.page {
             OptionsPage::Ui => self.draft.ui = defaults.ui,
+            OptionsPage::Updates => self.draft.updates = defaults.updates,
             OptionsPage::Home => self.draft.home = defaults.home,
             OptionsPage::Search => self.draft.search = defaults.search,
             OptionsPage::Results => self.draft.results = defaults.results,
@@ -614,8 +618,14 @@ fn row_description(label: &str) -> Option<&'static str> {
         "Store settings in config file (always on in this build)" => {
             "Settings are always persisted in config.toml on Linux."
         }
-        "Check for updates on startup (manual About only)" => {
-            "Update checks are manual from About in this build."
+        "Check for updates on startup" => {
+            "Query the latest GitHub release when LeapSearch starts and prompt when a newer version is available."
+        }
+        "Automatically download and install updates" => {
+            "Install newer releases without prompting: AppImage replaces itself after SHA-256 verification; package installs use apt, dnf, zypper or pacman through pkexec. Auto update also checks on startup."
+        }
+        "Update status" => {
+            "Latest GitHub release check and automatic installation state for this install type."
         }
         "Single click open" => "Choose whether a single click opens a result or only selects it.",
         "Underline icon titles" => "Underline filenames below result thumbnails.",
@@ -1228,6 +1238,7 @@ fn page_stack(t: OptionsTheme, sections: Vec<El>) -> El {
 fn page_description(page: OptionsPage) -> &'static str {
     match page {
         OptionsPage::Ui => "Interface behavior, tray controls and Linux desktop integration.",
+        OptionsPage::Updates => "GitHub release checks, update prompts and automatic installation.",
         OptionsPage::Home => "Defaults applied when a new window or session starts.",
         OptionsPage::Search => "Query syntax, matching behavior and operator rules.",
         OptionsPage::Results => "How results are selected, sorted and prioritized.",
@@ -1302,12 +1313,6 @@ fn page_ui(s: &SearchState, t: OptionsTheme, layer: &mut Vec<El>) -> El {
         "options-ui-store-settings",
         "Store settings in config file (always on in this build)",
         true,
-        t,
-    ));
-    interface_rows.push(disabled_toggle(
-        "options-ui-check-updates",
-        "Check for updates on startup (manual About only)",
-        false,
         t,
     ));
     let single_options = ["Use system settings", "Open on single click", "Select only"];
@@ -1459,6 +1464,81 @@ fn page_ui(s: &SearchState, t: OptionsTheme, layer: &mut Vec<El>) -> El {
     );
 
     page_stack(t, vec![interface, tray, integration])
+}
+
+fn page_updates(s: &SearchState, t: OptionsTheme, _layer: &mut Vec<El>) -> El {
+    let updates = s.options.draft.updates.clone();
+    let mut rows = vec![
+        toggle(
+            "options-updates-startup",
+            "Check for updates on startup",
+            updates.check_on_startup,
+            t,
+            |s| {
+                s.options.draft.updates.check_on_startup ^= true;
+            },
+        ),
+        toggle(
+            "options-updates-auto",
+            "Automatically download and install updates",
+            updates.auto_update,
+            t,
+            |s| {
+                s.options.draft.updates.auto_update ^= true;
+            },
+        ),
+    ];
+    let (status, tone) = s.update_status_line();
+    let check_button = Button::new(if s.update_checking() {
+        "Checking…"
+    } else if s.update_installing() {
+        "Installing…"
+    } else {
+        "Check Now"
+    })
+    .key("options-updates-check")
+    .size(ButtonSize::Small)
+    .tone(ButtonTone::Neutral)
+    .disabled(s.update_checking() || s.update_installing())
+    .on_press(|s: &mut SearchState| s.request_update_check())
+    .build(t.paint);
+    let mut buttons = row().gap(6.0).center_y().child(check_button);
+    if let Some(can_install) = s.update_available_action()
+        && !s.update_installing()
+    {
+        let install_button = Button::new(if can_install {
+            "Install Update"
+        } else {
+            "Open Release Page"
+        })
+        .key("options-updates-install")
+        .size(ButtonSize::Small)
+        .tone(ButtonTone::Primary)
+        .on_press(move |s: &mut SearchState| {
+            if can_install {
+                s.start_update_install();
+            } else {
+                s.open_update_release_page();
+            }
+        })
+        .build(t.paint);
+        buttons = buttons.child(install_button);
+    }
+    rows.push(
+        SettingsRow::new("options-updates-status", "Update status")
+            .status(status, tone)
+            .control(buttons)
+            .build(t.paint),
+    );
+    let behavior = section_with_note(
+        t,
+        "options-updates-section-behavior",
+        "GitHub Releases",
+        rows,
+        Some("options-updates-note"),
+        "Checks the latest stable release from GitHub. AppImages are verified with SHA-256 and replaced in place; system package installs are handed to apt, dnf, zypper or pacman through pkexec. Auto update uses the same path without prompting.",
+    );
+    page_stack(t, vec![behavior])
 }
 
 fn page_home(s: &SearchState, t: OptionsTheme, layer: &mut Vec<El>) -> El {
@@ -4129,6 +4209,7 @@ fn page_exclude(s: &SearchState, t: OptionsTheme, _layer: &mut Vec<El>) -> El {
 fn nav_icon(page: OptionsPage) -> &'static rune::Icon {
     match page {
         OptionsPage::Ui => &icons::SETTINGS_GEAR,
+        OptionsPage::Updates => &icons::REFRESH,
         OptionsPage::Home => &icons::LAYOUT_LEFT_FULL,
         OptionsPage::Search => &icons::MAGNIFYING_GLASS,
         OptionsPage::Results => &icons::CHECKLIST,
@@ -4198,6 +4279,7 @@ pub fn view(s: &SearchState, _theme: tok::Theme, cx: &mut Cx<SearchState>) -> El
     let mut layer: Vec<El> = Vec::new();
     let page_content = match s.options.page {
         OptionsPage::Ui => page_ui(s, t, &mut layer),
+        OptionsPage::Updates => page_updates(s, t, &mut layer),
         OptionsPage::Home => page_home(s, t, &mut layer),
         OptionsPage::Search => page_search(s, t, &mut layer),
         OptionsPage::Results => page_results(s, t, &mut layer),
@@ -4253,6 +4335,7 @@ pub fn view(s: &SearchState, _theme: tok::Theme, cx: &mut Cx<SearchState>) -> El
 
     let nav: Vec<El> = [
         OptionsPage::Ui,
+        OptionsPage::Updates,
         OptionsPage::Home,
         OptionsPage::Search,
         OptionsPage::Results,

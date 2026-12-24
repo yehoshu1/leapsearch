@@ -38,6 +38,10 @@ all filesystem, scanning, persistence, preview and query work off the UI thread.
   context-menu entries, system tray support and global shortcuts where the desktop permits.
 - **Files and previews**: open, reveal, copy path/URI/JSON, rename, move/copy, trash via
   `gio trash`, symlinks, properties, file-type icons and image/text previews.
+- **Updates**: checks the latest GitHub release, prompts when a newer version is available, and
+  optionally auto-updates. AppImage updates are SHA-256 verified and replaced in place; package
+  installs are delegated to the distribution package manager (`apt`, `dnf`, `zypper` or
+  `pacman`) through `pkexec` so the system package database stays consistent.
 
 ## Install
 
@@ -67,8 +71,10 @@ Vulkan loader/GPU driver and glibc. If FUSE is unavailable, run it with
 - A working Vulkan driver (e.g. `mesa-vulkan-drivers` on Debian/Ubuntu/Fedora, `mesa` +
   `vulkan-intel`/`vulkan-radeon` on Arch, or your GPU vendor's driver).
 - `libxkbcommon` and `libwayland-client` runtime libraries (installed by the native packages).
-- Optional: desktop-file utilities for menu/icon cache refresh; FUSE for launching AppImages
-  directly (otherwise use `--appimage-extract-and-run`).
+- `curl` for GitHub release update checks and downloads.
+- Optional: `pkexec` (polkit) for authenticated system package-manager updates; desktop-file
+  utilities for menu/icon cache refresh; FUSE for launching AppImages directly (otherwise use
+  `--appimage-extract-and-run`).
 
 ## Build from source
 

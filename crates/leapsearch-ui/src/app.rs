@@ -35,6 +35,7 @@ use leapsearch_app::platform;
 use leapsearch_app::platform::{ConflictPolicy, LinuxDesktop, OpenWithApp, PlatformCapabilities};
 use leapsearch_app::status::{RootProgress, ScanStage};
 use leapsearch_app::system::MountView;
+use leapsearch_app::updates::{self, InstallChannel, UpdateCheck, UpdateTools};
 use leapsearch_app::userdata::{HistoryStore, history_path, update_run_count};
 use leapsearch_app::workers::{
     EngineRuntime, FastSortPolicy, MonitorRuntime, OperatorPrecedence, RunMeta, SearchBackend,
@@ -368,6 +369,12 @@ pub enum OverlayDialog {
         path_hex: String,
         display: String,
         edit: TextEdit,
+        error: Option<String>,
+    },
+    UpdateAvailable {
+        version: String,
+        can_install: bool,
+        installing: bool,
         error: Option<String>,
     },
 }
@@ -723,6 +730,19 @@ pub struct SearchState {
     pending_config: Option<AppConfig>,
     config_save_requested: bool,
     config_save_result: Latest<Result<(), String>>,
+    pending_relaunch: bool,
+    update_status: UpdateStatus,
+    update_detail: Option<String>,
+    update_info: Option<UpdateCheck>,
+    update_tools: UpdateTools,
+    update_channel_override: Option<InstallChannel>,
+    update_check_requested: bool,
+    update_checking: bool,
+    update_checked_this_session: bool,
+    update_startup_armed: bool,
+    update_check_result: Latest<Result<UpdateCheck, String>>,
+    update_apply_result: Latest<Result<String, String>>,
+    update_installing: bool,
     pending_quit: bool,
     pending_copy: Option<ClipboardContent>,
     latest: Latest<SearchPayload>,
@@ -939,6 +959,21 @@ impl SearchState {
             pending_config: None,
             config_save_requested: false,
             config_save_result: Latest::default(),
+            pending_relaunch: false,
+            update_status: UpdateStatus::UpToDate,
+            update_detail: Some(
+                "Not checked yet · use Check now to query GitHub releases.".to_owned(),
+            ),
+            update_info: None,
+            update_tools: UpdateTools::default(),
+            update_channel_override: None,
+            update_check_requested: false,
+            update_checking: false,
+            update_checked_this_session: false,
+            update_startup_armed: false,
+            update_check_result: Latest::default(),
+            update_apply_result: Latest::default(),
+            update_installing: false,
             pending_quit: false,
             pending_copy: None,
             latest: Latest::default(),
@@ -1310,6 +1345,217 @@ impl SearchState {
 
     pub(crate) fn on_top_label(&self) -> &str {
         self.on_top.as_str()
+    }
+
+    /// Arms one update check for the desktop startup path.
+    pub fn arm_startup_update_check(&mut self) {
+        self.update_startup_armed = true;
+    }
+
+    /// Queues an off-thread check of the latest GitHub release.
+    pub fn request_update_check(&mut self) {
+        if self.update_checking || self.update_installing {
+            return;
+        }
+        self.update_checking = true;
+        self.update_check_requested = true;
+        self.update_status = UpdateStatus::Checking;
+        self.update_detail = None;
+        self.status = "Checking for updates…".to_owned();
+        self.error = None;
+    }
+
+    /// Returns `Some(can_install)` when a newer release is available.
+    #[must_use]
+    pub(crate) fn update_available_action(&self) -> Option<bool> {
+        matches!(self.update_status, UpdateStatus::Available { .. }).then(|| {
+            self.update_info
+                .as_ref()
+                .is_some_and(|check| check.can_install)
+        })
+    }
+
+    /// Whether an update check is currently running off the UI thread.
+    #[must_use]
+    pub(crate) fn update_checking(&self) -> bool {
+        self.update_checking
+    }
+
+    /// Whether an update download/install is currently running off the UI thread.
+    #[must_use]
+    pub(crate) fn update_installing(&self) -> bool {
+        self.update_installing
+    }
+
+    /// Current update status line and tone for Options and About.
+    #[must_use]
+    pub(crate) fn update_status_line(&self) -> (String, Tone) {
+        if let Some(detail) = &self.update_detail {
+            let tone = if self.update_info.is_none() && !self.update_checked_this_session {
+                Tone::Muted
+            } else {
+                match &self.update_status {
+                    UpdateStatus::UpToDate => Tone::Success,
+                    UpdateStatus::Checking | UpdateStatus::Downloading => Tone::Muted,
+                    UpdateStatus::Available { .. } => Tone::Accent,
+                    UpdateStatus::Disabled { .. } => Tone::Muted,
+                    UpdateStatus::Failed { .. } => Tone::Danger,
+                }
+            };
+            return (detail.clone(), tone);
+        }
+        match &self.update_status {
+            UpdateStatus::UpToDate => ("Up to date".to_owned(), Tone::Success),
+            UpdateStatus::Checking => ("Checking for updates…".to_owned(), Tone::Muted),
+            UpdateStatus::Downloading => ("Downloading update…".to_owned(), Tone::Muted),
+            UpdateStatus::Available { version } => {
+                (format!("Version {version} is available"), Tone::Accent)
+            }
+            UpdateStatus::Disabled { reason } => (reason.clone(), Tone::Muted),
+            UpdateStatus::Failed { reason } => (reason.clone(), Tone::Danger),
+        }
+    }
+
+    /// Handles the About/Options update action for the current status.
+    pub fn handle_update_action(&mut self) {
+        match self.update_status.clone() {
+            UpdateStatus::Available { .. } => {
+                if self
+                    .update_info
+                    .as_ref()
+                    .is_some_and(|check| check.can_install)
+                {
+                    self.start_update_install();
+                } else {
+                    self.open_update_release_page();
+                }
+            }
+            UpdateStatus::UpToDate
+            | UpdateStatus::Failed { .. }
+            | UpdateStatus::Disabled { .. } => self.request_update_check(),
+            UpdateStatus::Checking | UpdateStatus::Downloading => {}
+        }
+    }
+
+    /// Starts downloading, verifying and installing the available release.
+    pub fn start_update_install(&mut self) {
+        let Some(check) = self.update_info.clone() else {
+            return;
+        };
+        if !check.available {
+            return;
+        }
+        if !check.can_install {
+            self.open_update_release_page();
+            return;
+        }
+        if self.update_installing {
+            return;
+        }
+        self.update_installing = true;
+        let version = check.latest_version().to_owned();
+        self.update_status = UpdateStatus::Downloading;
+        self.update_detail = Some(format!(
+            "Downloading and installing LeapSearch v{version} through {}…",
+            check.channel.label()
+        ));
+        if let Some(OverlayDialog::UpdateAvailable {
+            installing, error, ..
+        }) = &mut self.dialog
+        {
+            *installing = true;
+            *error = None;
+        }
+        self.status = format!("Installing LeapSearch v{version}…");
+        let tools = self.update_tools.clone();
+        self.update_apply_result
+            .request("update-install", move |_| {
+                updates::install_update(&check, &tools)
+            });
+    }
+
+    /// Opens the GitHub release page for manual installation.
+    pub fn open_update_release_page(&mut self) {
+        let url = self
+            .update_info
+            .as_ref()
+            .map(|check| check.release.html_url.trim())
+            .filter(|url| url.starts_with("https://github.com/yehoshu1/leapsearch/"))
+            .unwrap_or(updates::RELEASE_PAGE_URL)
+            .to_owned();
+        let desktop = self.desktop.clone();
+        self.status = "Opening GitHub release page…".to_owned();
+        self.file_op_result.request(url, move |url| {
+            desktop
+                .open_url(&url)
+                .map_err(|err| format!("open release page failed: {err}"))?;
+            Ok(format!("Opened release page: {url}"))
+        });
+    }
+
+    /// Dismisses the update prompt while keeping the available status.
+    pub fn dismiss_update_prompt(&mut self) {
+        self.dialog = None;
+        if let Some(check) = &self.update_info
+            && check.available
+        {
+            self.status = format!("Update available: v{}", check.latest_version());
+        }
+    }
+
+    fn apply_update_check(&mut self, check: UpdateCheck) {
+        if !check.available {
+            let version = check.latest_version().to_owned();
+            self.update_detail = Some(format!(
+                "Up to date · LeapSearch v{version} is the latest release."
+            ));
+            self.update_status = UpdateStatus::UpToDate;
+            self.update_info = Some(check);
+            self.status = format!("LeapSearch v{version} is up to date");
+            if matches!(self.dialog, Some(OverlayDialog::UpdateAvailable { .. })) {
+                self.dialog = None;
+            }
+            return;
+        }
+        let version = check.latest_version().to_owned();
+        let can_install = check.can_install;
+        let channel = check.channel.label();
+        self.update_detail = Some(if can_install {
+            format!("LeapSearch v{version} is available · {channel} update")
+        } else {
+            format!("LeapSearch v{version} is available · open GitHub to update this {channel}")
+        });
+        self.update_status = UpdateStatus::Available {
+            version: version.clone(),
+        };
+        self.update_info = Some(check);
+        if self.config.updates.auto_update && can_install {
+            self.start_update_install();
+            return;
+        }
+        self.status = format!("Update available: v{version}");
+        match &mut self.dialog {
+            Some(OverlayDialog::UpdateAvailable {
+                version: prompt_version,
+                can_install: prompt_can_install,
+                installing,
+                error,
+            }) if !*installing => {
+                *prompt_version = version;
+                *prompt_can_install = can_install;
+                *error = None;
+            }
+            Some(_) => {}
+            None if !self.settings_open => {
+                self.dialog = Some(OverlayDialog::UpdateAvailable {
+                    version,
+                    can_install,
+                    installing: false,
+                    error: None,
+                });
+            }
+            None => {}
+        }
     }
 
     /// Copies selected rows as files for desktop file managers and other apps, with
@@ -4167,6 +4413,93 @@ fn poll(s: &mut SearchState, _now: f64, tx: &mut Tx) -> bool {
     }
     if let Some(content) = s.pending_copy.take() {
         tx.copy_rich(content);
+    }
+
+    // GitHub release checks and automatic updates (network and filesystem work stay
+    // in Rune background tasks).
+    if s.update_startup_armed {
+        s.update_startup_armed = false;
+        if !s.update_checked_this_session
+            && (s.config.updates.check_on_startup || s.config.updates.auto_update)
+        {
+            s.request_update_check();
+        }
+    }
+    if s.update_check_requested {
+        s.update_check_requested = false;
+        let tools = s.update_tools.clone();
+        let channel_override = s.update_channel_override.clone();
+        let current_version = env!("CARGO_PKG_VERSION").to_owned();
+        s.update_check_result.request("update-check", move |_| {
+            updates::check_for_update_with(&current_version, &tools, channel_override.as_ref())
+        });
+        changed = true;
+        tx.instant();
+    }
+    if let Some(result) = s.update_check_result.take() {
+        s.update_checking = false;
+        s.update_checked_this_session = true;
+        match result {
+            Ok(check) => s.apply_update_check(check),
+            Err(err) => {
+                s.update_status = UpdateStatus::Failed {
+                    reason: err.clone(),
+                };
+                s.update_detail = Some(format!("Update check failed · {err}"));
+                s.status = "Update check failed".to_owned();
+            }
+        }
+        changed = true;
+        tx.instant();
+    }
+    if let Some(result) = s.update_apply_result.take() {
+        s.update_installing = false;
+        match result {
+            Ok(message) => {
+                s.update_status = UpdateStatus::UpToDate;
+                s.update_detail = Some(message.clone());
+                s.status = "Update installed — relaunching…".to_owned();
+                s.dialog = None;
+                s.pending_relaunch = true;
+            }
+            Err(err) => {
+                s.status = "Update failed".to_owned();
+                s.update_detail = Some(format!("Update failed · {err}"));
+                if let Some(check) = &s.update_info
+                    && check.available
+                {
+                    s.update_status = UpdateStatus::Available {
+                        version: check.latest_version().to_owned(),
+                    };
+                } else {
+                    s.update_status = UpdateStatus::Failed {
+                        reason: err.clone(),
+                    };
+                }
+                if let Some(OverlayDialog::UpdateAvailable {
+                    installing, error, ..
+                }) = &mut s.dialog
+                {
+                    *installing = false;
+                    *error = Some(err.clone());
+                } else if let Some(check) = s.update_info.clone()
+                    && check.available
+                {
+                    s.dialog = Some(OverlayDialog::UpdateAvailable {
+                        version: check.latest_version().to_owned(),
+                        can_install: check.can_install,
+                        installing: false,
+                        error: Some(err),
+                    });
+                }
+            }
+        }
+        changed = true;
+        tx.instant();
+    }
+    if s.pending_relaunch {
+        s.pending_relaunch = false;
+        tx.relaunch();
     }
 
     if s.settings_save_requested {
@@ -8124,6 +8457,80 @@ fn dialog_view(s: &SearchState, t: UiPaint) -> Option<El> {
                 ),
             t,
         ),
+        OverlayDialog::UpdateAvailable {
+            version,
+            can_install,
+            installing,
+            error,
+        } => {
+            let can_install = *can_install;
+            let installing = *installing;
+            let mut body = col().w_full().gap(8.0).child(
+                text(format!(
+                    "LeapSearch v{version} is available. You are running v{}.",
+                    env!("CARGO_PKG_VERSION")
+                ))
+                .font(type_::BODY)
+                .color(t.text)
+                .wrap(),
+            );
+            if let Some(detail) = &s.update_detail {
+                body = body.child(
+                    text(detail.as_str())
+                        .key("dialog-update-detail")
+                        .font(type_::LABEL)
+                        .color(t.text_secondary)
+                        .wrap(),
+                );
+            }
+            if installing {
+                body = body.child(
+                    text("Downloading, verifying and installing the update…")
+                        .key("dialog-update-progress")
+                        .font(type_::LABEL)
+                        .color(t.text)
+                        .wrap(),
+                );
+            }
+            body = body.child(dialog_error(error, t));
+            let primary_label = if installing {
+                "Installing…"
+            } else if can_install {
+                "Install and Relaunch"
+            } else {
+                "Open Release Page"
+            };
+            let mut primary = Button::new(primary_label)
+                .key("dialog-update-install")
+                .size(ButtonSize::Small)
+                .tone(ButtonTone::Primary)
+                .disabled(installing);
+            if !installing {
+                if can_install {
+                    primary = primary.on_press(|s: &mut SearchState| s.start_update_install());
+                } else {
+                    primary = primary.on_press(|s: &mut SearchState| s.open_update_release_page());
+                }
+            }
+            dialog_panel(
+                "Update Available",
+                body,
+                row()
+                    .w_full()
+                    .gap(8.0)
+                    .child(
+                        dialog_button("dialog-update-release", "Release Page", t)
+                            .on_press(|s: &mut SearchState| s.open_update_release_page()),
+                    )
+                    .child(row().grow(1.0))
+                    .child(
+                        dialog_button("dialog-update-later", "Later", t)
+                            .on_press(|s: &mut SearchState| s.dismiss_update_prompt()),
+                    )
+                    .child(primary.build(t.paint)),
+                t,
+            )
+        }
     })
 }
 
@@ -8304,7 +8711,7 @@ fn onboarding_view(s: &SearchState, t: UiPaint) -> El {
         .child(card)
 }
 
-fn about_view(t: UiPaint, _cx: &mut Cx<SearchState>) -> El {
+fn about_view(s: &SearchState, t: UiPaint, _cx: &mut Cx<SearchState>) -> El {
     let p = t.paint;
     let version = env!("CARGO_PKG_VERSION");
     let runtime = SettingsSection::new("about-runtime", "Runtime")
@@ -8332,19 +8739,15 @@ fn about_view(t: UiPaint, _cx: &mut Cx<SearchState>) -> El {
                 .build(p),
         )
         .build(p);
-    let pane = AboutPane::new("LeapSearch", version)
+    let (status_line, _) = s.update_status_line();
+    let mut pane = AboutPane::new("LeapSearch", version)
         .mark(crate::branding::mark("about-logo", 64.0))
         .tagline("Fast local filename and path search")
-        .build_id(format!(
-            "Rune {} · Linux desktop adaptation",
-            version
-        ))
+        .build_id(format!("Rune {} · Linux desktop adaptation", version))
         .channel(Channel::Stable)
-        .update(UpdateStatus::UpToDate)
-        .update_detail("Update checks are manual in this build.")
-        .on_update(move |s: &mut SearchState, _tx| {
-            s.status = format!("LeapSearch {version} is up to date");
-        })
+        .update(s.update_status.clone())
+        .update_detail(status_line)
+        .on_update(|s: &mut SearchState, _tx| s.handle_update_action())
         .extra(runtime)
         .link(AboutLink::new(
             "shortcuts",
@@ -8382,8 +8785,16 @@ fn about_view(t: UiPaint, _cx: &mut Cx<SearchState>) -> El {
             ),
             _ => {}
         })
-        .copyright("LeapSearch — Linux adaptation of Everything menus and Options")
-        .build(p);
+        .copyright("LeapSearch — Linux adaptation of Everything menus and Options");
+    if matches!(s.update_status, UpdateStatus::Available { .. })
+        && !s
+            .update_info
+            .as_ref()
+            .is_some_and(|check| check.can_install)
+    {
+        pane = pane.update_action_label("Open Release Page");
+    }
+    let pane = pane.build(p);
     col()
         .key("info-panel")
         .w_full()
@@ -8552,7 +8963,7 @@ fn view(s: &SearchState, cx: &mut Cx<SearchState>) -> El {
     }
     if let Some((title, body)) = &s.info {
         if title == "About LeapSearch" {
-            return about_view(ui, cx);
+            return about_view(s, ui, cx);
         }
         return info_view(s, title, body, ui);
     }
@@ -8897,6 +9308,9 @@ pub fn app_spec() -> AppSpec<SearchState> {
             ("options-ui", |s: &mut SearchState| {
                 s.open_options(OptionsPage::Ui);
             }),
+            ("options-updates", |s: &mut SearchState| {
+                s.open_options(OptionsPage::Updates);
+            }),
             ("options-view", |s: &mut SearchState| {
                 s.open_options(OptionsPage::View);
             }),
@@ -8968,7 +9382,9 @@ pub fn app_spec() -> AppSpec<SearchState> {
             s.preview_text_result.set_waker(waker.clone());
             s.bookmark_io_result.set_waker(waker.clone());
             s.file_list_append_result.set_waker(waker.clone());
-            s.file_list_watch_result.set_waker(waker);
+            s.file_list_watch_result.set_waker(waker.clone());
+            s.update_check_result.set_waker(waker.clone());
+            s.update_apply_result.set_waker(waker);
         }),
         poll: Some(poll),
         on_key: Some(on_key),
@@ -9197,6 +9613,10 @@ pub fn run() {
         state_home,
         created,
     );
+    // move waker: one handle clone needed for update check and one for apply
+    if config.updates.check_on_startup || config.updates.auto_update {
+        state.arm_startup_update_check();
+    }
     if let Some(query) = cli_search_query(&args) {
         let query = cli_query_text(&query);
         state.input = TextEdit::new(query.clone());
@@ -10772,6 +11192,158 @@ mod tests {
         assert_eq!(start.item.paths(), &[plain.clone()][..]);
         rt.pointer_up(px + 16.0, py);
         rt.frame(1.0 / 60.0);
+    }
+
+    #[test]
+    fn update_settings_page_applies_update_options() {
+        let mut rt = headless();
+        rt.frame(0.0);
+        rt.update(|s: &mut SearchState, _tx| s.open_options(OptionsPage::Updates));
+        rt.frame(1.0 / 60.0);
+        for key in [
+            "options-updates-startup",
+            "options-updates-auto",
+            "options-updates-status",
+            "options-updates-check",
+            "options-updates-note",
+        ] {
+            assert!(rt.find(key).is_some(), "missing {key}");
+        }
+        assert!(rt.state.options.draft.updates.check_on_startup);
+        assert!(!rt.state.options.draft.updates.auto_update);
+        click(&mut rt, "options-updates-auto");
+        click(&mut rt, "options-updates-startup");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.options.draft.updates.auto_update);
+        assert!(!rt.state.options.draft.updates.check_on_startup);
+        click(&mut rt, "options-apply");
+        assert!(pump_until(&mut rt, Duration::from_secs(5), |rt| {
+            !rt.state.settings_saving && rt.state.config.updates.auto_update
+        }));
+        assert!(rt.state.config.updates.auto_update);
+        assert!(!rt.state.config.updates.check_on_startup);
+    }
+
+    #[test]
+    fn github_update_check_prompts_and_auto_updates_appimage() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let temp = tempfile::tempdir().unwrap();
+        let api_json = temp.path().join("release.json");
+        std::fs::write(
+            &api_json,
+            r#"{
+                "tag_name": "v0.2.0",
+                "name": "LeapSearch v0.2.0",
+                "html_url": "https://github.com/yehoshu1/leapsearch/releases/tag/v0.2.0",
+                "body": "Release notes",
+                "prerelease": false,
+                "draft": false,
+                "assets": [
+                    {"name": "LeapSearch-0.2.0-x86_64.AppImage", "browser_download_url": "https://github.com/yehoshu1/leapsearch/releases/download/v0.2.0/LeapSearch-0.2.0-x86_64.AppImage", "size": 10},
+                    {"name": "SHA256SUMS", "browser_download_url": "https://github.com/yehoshu1/leapsearch/releases/download/v0.2.0/SHA256SUMS", "size": 10}
+                ]
+            }"#,
+        )
+        .unwrap();
+        let new_appimage = temp.path().join("new.AppImage");
+        std::fs::write(&new_appimage, b"new appimage").unwrap();
+        let digest = {
+            let output = std::process::Command::new("sha256sum")
+                .arg(&new_appimage)
+                .output()
+                .unwrap();
+            String::from_utf8(output.stdout)
+                .unwrap()
+                .split_whitespace()
+                .next()
+                .unwrap()
+                .to_owned()
+        };
+        let sums = temp.path().join("SHA256SUMS");
+        std::fs::write(
+            &sums,
+            format!("{digest}  LeapSearch-0.2.0-x86_64.AppImage\n"),
+        )
+        .unwrap();
+        let curl = temp.path().join("fake-curl");
+        std::fs::write(
+            &curl,
+            format!(
+                "#!/bin/sh\nout=''\nlast=''\nwhile [ $# -gt 0 ]; do\n  last=\"$1\"\n  if [ \"$1\" = '-o' ]; then shift; out=\"$1\"; fi\n  shift\ndone\ncase \"$last\" in\n  https://api.github.com/repos/yehoshu1/leapsearch/releases/latest) cat '{}' ;;\n  */SHA256SUMS) cp '{}' \"$out\" ;;\n  *.AppImage) cp '{}' \"$out\" ;;\n  *) exit 22 ;;\nesac\n",
+                api_json.display(),
+                sums.display(),
+                new_appimage.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&curl, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let curl_program = curl.to_string_lossy().into_owned();
+
+        let mut rt = headless();
+        rt.frame(0.0);
+        rt.update(|s: &mut SearchState, _tx| {
+            s.update_tools.curl_program = curl_program.clone();
+            s.request_update_check();
+        });
+        assert!(pump_until(&mut rt, Duration::from_secs(5), |rt| {
+            !rt.state.update_checking()
+                && matches!(rt.state.update_status, UpdateStatus::Available { .. })
+        }));
+        match &rt.state.dialog {
+            Some(OverlayDialog::UpdateAvailable {
+                version,
+                can_install,
+                installing,
+                error,
+            }) => {
+                assert_eq!(version, "0.2.0");
+                assert!(!can_install, "test binary is a manual/unowned install");
+                assert!(!installing);
+                assert!(error.is_none());
+            }
+            _ => panic!("update prompt should open"),
+        }
+        assert!(rt.find("dialog-update-install").is_some());
+        assert!(rt.find("dialog-update-later").is_some());
+        assert!(rt.find("dialog-update-release").is_some());
+        click(&mut rt, "dialog-update-later");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.dialog.is_none());
+        assert_eq!(rt.state.status, "Update available: v0.2.0");
+        rt.update(|s: &mut SearchState, _tx| s.open_options(OptionsPage::Updates));
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("options-updates-status").is_some());
+        assert!(rt.find("options-updates-install").is_some());
+        click(&mut rt, "settings-cancel");
+        rt.frame(1.0 / 60.0);
+        assert!(!rt.state.settings_open);
+
+        // With auto-update enabled and an AppImage channel, the verified asset replaces
+        // the AppImage in place without prompting.
+        let target = temp.path().join("LeapSearch-0.1.1-x86_64.AppImage");
+        std::fs::write(&target, b"old appimage").unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).unwrap();
+        rt.update(|s: &mut SearchState, _tx| {
+            s.config.updates.auto_update = true;
+            s.update_channel_override = Some(InstallChannel::AppImage {
+                path: target.clone(),
+            });
+            s.request_update_check();
+        });
+        assert!(pump_until(&mut rt, Duration::from_secs(5), |rt| {
+            !rt.state.update_checking()
+                && !rt.state.update_installing()
+                && std::fs::read(&target).is_ok_and(|bytes| bytes == b"new appimage")
+        }));
+        assert_eq!(std::fs::read(&target).unwrap(), b"new appimage");
+        assert!(rt.state.dialog.is_none());
+        assert!(
+            rt.state
+                .update_detail
+                .as_deref()
+                .is_some_and(|d| d.contains("Updated AppImage"))
+        );
     }
 
     #[test]

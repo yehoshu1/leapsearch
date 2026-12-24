@@ -129,10 +129,21 @@ pub fn capabilities(desktop: &LinuxDesktop) -> PlatformCapabilities {
 }
 
 impl LinuxDesktop {
-    /// Opens `path` with the desktop default application.
+    /// Opens `path` or a URL with the desktop default application.
     pub fn open_path(&self, path: &Path) -> io::Result<()> {
         Command::new(&self.open_program)
             .arg(path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map(|_| ())
+    }
+
+    /// Opens an external URL with the desktop default handler.
+    pub fn open_url(&self, url: &str) -> io::Result<()> {
+        Command::new(&self.open_program)
+            .arg(url)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())

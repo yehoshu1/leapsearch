@@ -49,10 +49,11 @@ pkgrel=1
 pkgdesc="Fast local filename and path search for Linux desktops"
 arch=('${ARCH}')
 license=('custom:LicenseRef-MITNC-1.0')
-depends=('glibc' 'gcc-libs' 'libxkbcommon' 'wayland' 'vulkan-icd-loader')
+depends=('glibc' 'gcc-libs' 'libxkbcommon' 'wayland' 'vulkan-icd-loader' 'curl')
 optdepends=('mesa: software Vulkan driver'
             'vulkan-intel: Intel GPU Vulkan driver'
-            'vulkan-radeon: AMD GPU Vulkan driver')
+            'vulkan-radeon: AMD GPU Vulkan driver'
+            'polkit: authenticated system package updates')
 options=('!strip' '!debug')
 source=()
 sha256sums=()

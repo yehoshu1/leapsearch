@@ -133,6 +133,12 @@ jobs:
           body: |
             Linux x86_64 release of **LeapSearch v${{ needs.prepare.outputs.version }}**.
 
+            ### Highlights
+
+            - **File clipboard copy/cut**: Copy and Cut publish file URIs and GNOME/KDE file-manager markers, so pasting into file managers copies files instead of path text. Copy Path, Copy Name, Copy as JSON and Copy as URI List remain explicit text commands.
+            - **Drag files out**: Drag result rows, thumbnail tiles or the preview pane into other desktop apps as files, preserving raw filename bytes for non-UTF-8 paths.
+            - **Update checks and auto update**: Checks the latest stable GitHub release and prompts when newer. Options → Updates adds Check for updates on startup, Automatically download and install updates, manual Check Now, and install/open-release actions. AppImages are SHA-256 verified and replaced in place; native package installs are delegated to `apt`, `dnf`, `zypper` or `pacman` through `pkexec` so the system package database stays consistent.
+
             ### Install
 
             | Artifact | Distribution | Install |

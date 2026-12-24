@@ -10,5 +10,6 @@ pub mod reconcile;
 pub mod runtime;
 pub mod status;
 pub mod system;
+pub mod updates;
 pub mod userdata;
 pub mod workers;

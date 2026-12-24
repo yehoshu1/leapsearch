@@ -25,8 +25,8 @@ if ! command -v rpmbuild >/dev/null 2>&1; then
 fi
 
 case "$LABEL" in
-  opensuse*) RUNTIME_REQUIRES="libxkbcommon0, libwayland-client0, libvulkan1" ;;
-  *) RUNTIME_REQUIRES="libxkbcommon, libwayland-client, vulkan-loader" ;;
+  opensuse*) RUNTIME_REQUIRES="libxkbcommon0, libwayland-client0, libvulkan1, curl" ;;
+  *) RUNTIME_REQUIRES="libxkbcommon, libwayland-client, vulkan-loader, curl" ;;
 esac
 
 echo "==> Building release binary (LeapSearch $VERSION, $ARCH)"
@@ -67,6 +67,7 @@ Source7:        LICENSE
 BuildArch:      ${ARCH}
 AutoReqProv:    yes
 Requires:       ${RUNTIME_REQUIRES}
+Recommends:     polkit
 
 %description
 LeapSearch indexes local filenames and paths using a compact snapshot-backed

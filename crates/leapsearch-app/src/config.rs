@@ -241,6 +241,25 @@ impl Default for ExcludeSettings {
     }
 }
 
+/// Update checking and installation settings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct UpdateSettings {
+    /// Check the latest GitHub release when the desktop app starts.
+    pub check_on_startup: bool,
+    /// Automatically download and install newer releases when possible.
+    pub auto_update: bool,
+}
+
+impl Default for UpdateSettings {
+    fn default() -> Self {
+        Self {
+            check_on_startup: true,
+            auto_update: false,
+        }
+    }
+}
+
 /// General UI settings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -257,6 +276,7 @@ pub struct UiSettings {
     pub single_click_open: SingleClickOpen,
     pub underline_icon_titles: IconTitleStyle,
     pub store_settings_checkbox: bool,
+    /// Legacy update flag retained for configuration compatibility.
     pub check_updates_on_startup: bool,
     pub start_on_system_startup: bool,
     pub show_search_folder_context_menu: bool,
@@ -1010,6 +1030,8 @@ pub struct AppConfig {
     #[serde(default)]
     pub ui: UiSettings,
     #[serde(default)]
+    pub updates: UpdateSettings,
+    #[serde(default)]
     pub home: HomeSettings,
     #[serde(default)]
     pub search: SearchSettings,
@@ -1176,6 +1198,7 @@ impl AppConfig {
             checkpoint_period_secs: DEFAULT_CHECKPOINT_PERIOD_SECS,
             checkpoint_journal_bytes: DEFAULT_CHECKPOINT_JOURNAL_BYTES,
             ui: UiSettings::default(),
+            updates: UpdateSettings::default(),
             home: HomeSettings::default(),
             search: SearchSettings::default(),
             results: ResultsSettings::default(),
@@ -1974,6 +1997,28 @@ mod tests {
                 expected: CONFIG_VERSION
             })
         );
+    }
+
+    #[test]
+    fn update_settings_default_on_and_roundtrip_without_section() {
+        let mut config = AppConfig::default_with_home(b"/home/alice").unwrap();
+        assert!(config.updates.check_on_startup);
+        assert!(!config.updates.auto_update);
+        let text = to_toml(&config).unwrap();
+        let start = text.find("[updates]").expect("updates section");
+        let end = text[start + 1..]
+            .find("\n[")
+            .map(|offset| start + 1 + offset)
+            .unwrap_or(text.len());
+        let legacy = format!("{}{}", &text[..start], &text[end..]);
+        let parsed = from_toml(&legacy).unwrap();
+        assert!(parsed.updates.check_on_startup);
+        assert!(!parsed.updates.auto_update);
+
+        config.updates.check_on_startup = false;
+        config.updates.auto_update = true;
+        let roundtrip = from_toml(&to_toml(&config).unwrap()).unwrap();
+        assert_eq!(roundtrip.updates, config.updates);
     }
 
     #[test]
