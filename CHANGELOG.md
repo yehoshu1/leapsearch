@@ -2,6 +2,14 @@
 
 All notable changes to LeapSearch are documented here.
 
+## [0.1.1] - 2026-12-24
+
+Bug fixes and desktop integration improvements.
+
+- Copy and Cut now publish real file clipboard entries (`text/uri-list`, GNOME/KDE file-manager markers and plain-text path fallback) so pasting into file managers and other apps copies the selected files instead of only path text.
+- Result rows, thumbnail tiles and the preview pane can now be dragged into other applications as files, preserving raw filename bytes for non-UTF-8 paths.
+- Copy Path, Copy Name, Copy as JSON and Copy as URI List remain available as explicit text-only commands.
+
 ## [0.1.0] - 2026-12-23
 
 Initial public release.
@@ -16,4 +24,5 @@ Initial public release.
 - XDG desktop integration: autostart, launchers, Dolphin/Nautilus context-menu entries and global shortcuts.
 - Packages for Debian/Ubuntu, Fedora, RHEL-family, openSUSE, Arch Linux, portable tarball and AppImage.
 
+[0.1.1]: https://github.com/yehoshu1/leapsearch/releases/tag/v0.1.1
 [0.1.0]: https://github.com/yehoshu1/leapsearch/releases/tag/v0.1.0

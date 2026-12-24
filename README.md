@@ -47,19 +47,19 @@ driver.
 
 | Artifact | Distribution | Install |
 |---|---|---|
-| `leapsearch_<version>-1_amd64.deb` | Ubuntu 22.04+ · Debian 12+ · Linux Mint · Pop!_OS | `sudo apt install ./leapsearch_0.1.0-1_amd64.deb` |
-| `leapsearch-<version>-1.fedora.x86_64.rpm` | Fedora | `sudo dnf install ./leapsearch-0.1.0-1.fedora.x86_64.rpm` |
-| `leapsearch-<version>-1.el9.x86_64.rpm` | RHEL 9 · Rocky Linux 9 · AlmaLinux 9 | `sudo dnf install ./leapsearch-0.1.0-1.el9.x86_64.rpm` |
-| `leapsearch-<version>-1.opensuse.x86_64.rpm` | openSUSE Tumbleweed | `sudo zypper install ./leapsearch-0.1.0-1.opensuse.x86_64.rpm` |
-| `leapsearch-<version>-1-x86_64.pkg.tar.zst` | Arch Linux · Manjaro | `sudo pacman -U ./leapsearch-0.1.0-1-x86_64.pkg.tar.zst` |
-| `LeapSearch-<version>-x86_64.AppImage` | Any glibc 2.34+ distro with Vulkan | `chmod +x LeapSearch-0.1.0-x86_64.AppImage && ./LeapSearch-0.1.0-x86_64.AppImage` |
+| `leapsearch_<version>-1_amd64.deb` | Ubuntu 22.04+ · Debian 12+ · Linux Mint · Pop!_OS | `sudo apt install ./leapsearch_0.1.1-1_amd64.deb` |
+| `leapsearch-<version>-1.fedora.x86_64.rpm` | Fedora | `sudo dnf install ./leapsearch-0.1.1-1.fedora.x86_64.rpm` |
+| `leapsearch-<version>-1.el9.x86_64.rpm` | RHEL 9 · Rocky Linux 9 · AlmaLinux 9 | `sudo dnf install ./leapsearch-0.1.1-1.el9.x86_64.rpm` |
+| `leapsearch-<version>-1.opensuse.x86_64.rpm` | openSUSE Tumbleweed | `sudo zypper install ./leapsearch-0.1.1-1.opensuse.x86_64.rpm` |
+| `leapsearch-<version>-1-x86_64.pkg.tar.zst` | Arch Linux · Manjaro | `sudo pacman -U ./leapsearch-0.1.1-1-x86_64.pkg.tar.zst` |
+| `LeapSearch-<version>-x86_64.AppImage` | Any glibc 2.34+ distro with Vulkan | `chmod +x LeapSearch-0.1.1-x86_64.AppImage && ./LeapSearch-0.1.1-x86_64.AppImage` |
 | `leapsearch-<version>-x86_64-linux.tar.gz` | Portable fallback | extract and run `./leapsearch-ui` |
 | `SHA256SUMS` | All artifacts | `sha256sum -c SHA256SUMS` |
 
 The AppImage is built on AlmaLinux 9 (glibc 2.34) so it runs on Ubuntu 22.04+, Debian 12+, Fedora,
 RHEL 9+, openSUSE, Arch Linux and derivatives. Like every AppImage it uses the host display stack,
 Vulkan loader/GPU driver and glibc. If FUSE is unavailable, run it with
-`./LeapSearch-0.1.0-x86_64.AppImage --appimage-extract-and-run`.
+`./LeapSearch-0.1.1-x86_64.AppImage --appimage-extract-and-run`.
 
 ### Runtime requirements
 

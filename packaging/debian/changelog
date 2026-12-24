@@ -1,3 +1,10 @@
+leapsearch (0.1.1-1) unstable; urgency=medium
+
+  * Copy and cut selected files into the system clipboard for desktop apps.
+  * Drag result rows, thumbnail tiles and previews out to other applications.
+
+ -- LeapSearch contributors <leapsearch@users.noreply.github.com>  Thu, 24 Dec 2026 00:00:00 +0000
+
 leapsearch (0.1.0-1) unstable; urgency=medium
 
   * Initial public release.

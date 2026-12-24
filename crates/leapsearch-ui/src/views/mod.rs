@@ -528,6 +528,7 @@ pub fn result_row(s: &SearchState, i: usize, layout: &ColumnLayout, t: tok::Them
         .label(row_label)
         .row_index(i + 2)
         .a11y_selected(selected)
+        .drag_out(move |s: &SearchState| s.drag_item_for_row(i))
         .on_press({
             let layout = layout.clone();
             move |s: &mut SearchState, tx: &mut rune::Tx| {
@@ -800,7 +801,8 @@ pub fn result_tile(s: &SearchState, i: usize, width: f32, height: f32, t: tok::T
         .radius(8.0)
         .fill(row_fill(s, i, t))
         .role("row")
-        .label(format!("{} {}", item.name, item.path));
+        .label(format!("{} {}", item.name, item.path))
+        .drag_out(move |s: &SearchState| s.drag_item_for_row(i));
     if s.config.view.row_mouseover && !selected {
         tile_el = tile_el.hover(t.hover);
     }
@@ -845,10 +847,11 @@ pub fn result_tile(s: &SearchState, i: usize, width: f32, height: f32, t: tok::T
 
 /// Right-hand preview pane: metadata for the focused result row.
 pub fn preview_pane(s: &SearchState, t: tok::Theme, p: Paint, width: f32) -> El {
-    let row_data = s
+    let preview_index = s
         .selected_row
         .or_else(|| s.selected_rows.iter().next().copied())
-        .and_then(|index| s.rows.get(index));
+        .filter(|&index| index < s.rows.len());
+    let row_data = preview_index.and_then(|index| s.rows.get(index));
     let header = row()
         .key("preview-header")
         .w_full()
@@ -909,7 +912,7 @@ pub fn preview_pane(s: &SearchState, t: tok::Theme, p: Paint, width: f32) -> El 
         ext.as_deref(),
         Some("jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "svg" | "avif")
     );
-    let preview_visual = if is_image {
+    let mut preview_visual = if is_image {
         if let Some(image) = s.thumbnail_for(item) {
             el().key("preview-image")
                 .w_full()
@@ -955,6 +958,9 @@ pub fn preview_pane(s: &SearchState, t: tok::Theme, p: Paint, width: f32) -> El 
                     .align(Align::Center),
             )
     };
+    if let Some(index) = preview_index {
+        preview_visual = preview_visual.drag_out(move |s: &SearchState| s.drag_item_for_row(index));
+    }
     body = body
         .child(preview_visual)
         .child(

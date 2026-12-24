@@ -43,9 +43,9 @@ use leapsearch_app::workers::{
 use leapsearch_types::{FileKind, Timestamp};
 use rune::tok::{self, type_};
 use rune::{
-    Align, App, AppHandle, AppSpec, Color, Cursor, Cx, Drag, El, GrowthSpec, Key, KeyEvent, Latest,
-    Phase, ScrollSpec, Side, TextEdit, Tx, WakeKey, WindowHandle, col, el, icon, row, text,
-    text_input,
+    Align, App, AppHandle, AppSpec, ClipboardContent, Color, Cursor, Cx, Drag, DragItem, El,
+    GrowthSpec, Key, KeyEvent, Latest, Phase, ScrollSpec, Side, TextEdit, Tx, WakeKey,
+    WindowHandle, col, el, icon, row, text, text_input,
 };
 use rune_kit::{ScrollBar, ScrollBarStyle};
 
@@ -724,7 +724,7 @@ pub struct SearchState {
     config_save_requested: bool,
     config_save_result: Latest<Result<(), String>>,
     pending_quit: bool,
-    pending_copy: Option<String>,
+    pending_copy: Option<ClipboardContent>,
     latest: Latest<SearchPayload>,
     sidecar_dirty: bool,
     sidecar_saving: bool,
@@ -1312,6 +1312,83 @@ impl SearchState {
         self.on_top.as_str()
     }
 
+    /// Copies selected rows as files for desktop file managers and other apps, with
+    /// plain-text path fallbacks and Linux file-manager clipboard markers.
+    pub fn copy_selected_files(&mut self, cut: bool) {
+        let rows = self.selected_rows_clone();
+        if rows.is_empty() {
+            self.status = "Select one or more results first".to_owned();
+            return;
+        }
+        let files: Vec<PathBuf> = rows
+            .iter()
+            .map(|row| PathBuf::from(path_from_bytes(&row.raw_path)))
+            .collect();
+        let text = rows
+            .iter()
+            .map(|row| {
+                if self.config.results.double_quote_copy_path {
+                    format!("\"{}\"", row.path.replace('"', "\\\""))
+                } else {
+                    row.path.clone()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let uris: Vec<String> = rows
+            .iter()
+            .map(|row| platform::file_uri(&row.raw_path))
+            .collect();
+        let gnome_files = format!("{}\n{}", if cut { "cut" } else { "copy" }, uris.join("\n"));
+        let mut content = ClipboardContent::new(text)
+            .with_files(files.clone())
+            .with_type("x-special/gnome-copied-files", gnome_files.into_bytes());
+        if cut {
+            content = content.with_type("application/x-kde-cutselection", b"1".to_vec());
+        }
+        self.pending_copy = Some(content);
+        self.clipboard_files = Some(files);
+        self.clipboard_cut = cut;
+        self.status = if cut {
+            format!("Cut {} item(s)", rows.len())
+        } else {
+            format!("Copied {} item(s)", rows.len())
+        };
+    }
+
+    /// Builds the OS drag-out payload for a result row or thumbnail tile. Dragging a
+    /// selected row carries the whole selection; dragging an unselected row carries just it.
+    pub(crate) fn drag_item_for_row(&self, i: usize) -> Option<DragItem> {
+        if i >= self.rows.len() {
+            return None;
+        }
+        let mut indices: Vec<usize> = if self.selected_rows.contains(&i) {
+            self.selected_rows
+                .iter()
+                .copied()
+                .filter(|&index| index < self.rows.len())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if indices.is_empty() {
+            indices.push(i);
+        }
+        indices.sort_unstable();
+        indices.dedup();
+        let rows: Vec<&Row> = indices.into_iter().map(|index| &self.rows[index]).collect();
+        let text = rows
+            .iter()
+            .map(|row| row.path.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut item = DragItem::new().text(text);
+        for row in rows {
+            item = item.file(PathBuf::from(path_from_bytes(&row.raw_path)));
+        }
+        Some(item)
+    }
+
     /// Copies selected rows in the requested textual form.
     pub fn copy_selected_text(&mut self, kind: CopyKind) {
         let rows = self.selected_rows_clone();
@@ -1357,7 +1434,7 @@ impl SearchState {
                 .collect::<Vec<_>>()
                 .join("\n"),
         };
-        self.pending_copy = Some(text);
+        self.pending_copy = Some(ClipboardContent::new(text));
         self.clipboard_files = Some(
             rows.iter()
                 .map(|r| PathBuf::from(path_from_bytes(&r.raw_path)))
@@ -2423,17 +2500,8 @@ impl SearchState {
             }
             CommandId::Export => self.open_export_dialog(),
             CommandId::Quit => self.pending_quit = true,
-            CommandId::Cut => {
-                let rows = self.selected_rows_clone();
-                if rows.is_empty() {
-                    self.status = "Select one or more results first".to_owned();
-                } else {
-                    self.copy_selected_text(CopyKind::Path);
-                    self.clipboard_cut = true;
-                    self.status = "Cut selected item(s)".to_owned();
-                }
-            }
-            CommandId::Copy => self.copy_selected_text(CopyKind::Path),
+            CommandId::Cut => self.copy_selected_files(true),
+            CommandId::Copy => self.copy_selected_files(false),
             CommandId::Paste => self.paste_clipboard(),
             CommandId::CopyToFolder => self.open_destination_dialog(false),
             CommandId::MoveToFolder => self.open_destination_dialog(true),
@@ -4097,8 +4165,8 @@ fn poll(s: &mut SearchState, _now: f64, tx: &mut Tx) -> bool {
         s.pending_window_close = false;
         tx.close_window();
     }
-    if let Some(text) = s.pending_copy.take() {
-        tx.copy_text_or_html(text, None);
+    if let Some(content) = s.pending_copy.take() {
+        tx.copy_rich(content);
     }
 
     if s.settings_save_requested {
@@ -6697,7 +6765,7 @@ fn dialog_view(s: &SearchState, t: UiPaint) -> Option<El> {
                     .child(dialog_button("dialog-copy", "Copy", t).on_press(
                         |s: &mut SearchState| {
                             if let Some(OverlayDialog::Properties { lines, .. }) = &s.dialog {
-                                s.pending_copy = Some(lines.join("\n"));
+                                s.pending_copy = Some(ClipboardContent::new(lines.join("\n")));
                             }
                         },
                     ))
@@ -10554,6 +10622,156 @@ mod tests {
             rt.state.config.exclude.folders,
             vec!["~/.cache/**".to_owned(), "/tmp/skipme".to_owned()]
         );
+    }
+
+    #[test]
+    fn copy_and_cut_publish_file_clipboard_entries_for_desktop_apps() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("alpha file.txt");
+        let folder = temp.path().join("beta");
+        std::fs::write(&file, b"alpha").unwrap();
+        std::fs::create_dir(&folder).unwrap();
+
+        let mut rt = headless();
+        rt.frame(0.0);
+        override_rows(&mut rt, vec![file_row(&file), file_row(&folder)]);
+        rt.update(|s: &mut SearchState, _tx| {
+            s.select_row(0, false, false);
+            s.select_row(1, true, false);
+            s.open_context_menu(Some(0), 120.0, 120.0);
+        });
+        rt.frame(1.0 / 60.0);
+        click(&mut rt, "context-copy");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.context_menu.is_none());
+        assert!(rt.state.pending_copy.is_none(), "poll drained rich copy");
+        assert_eq!(rt.state.status, "Copied 2 item(s)");
+        assert_eq!(
+            rt.state.clipboard_files.as_deref(),
+            Some(&[file.clone(), folder.clone()][..])
+        );
+
+        let write = rt.take_copy_request().expect("file copy request");
+        let content = write.content();
+        assert_eq!(content.files(), &[file.clone(), folder.clone()][..]);
+        let expected_text = format!("{}\n{}", rt.state.rows[0].path, rt.state.rows[1].path);
+        assert_eq!(content.text(), expected_text);
+        let uri_file = platform::file_uri(file.as_os_str().as_bytes());
+        let uri_folder = platform::file_uri(folder.as_os_str().as_bytes());
+        let gnome = String::from_utf8(
+            content
+                .custom_type("x-special/gnome-copied-files")
+                .expect("GNOME file clipboard marker")
+                .to_vec(),
+        )
+        .unwrap();
+        assert_eq!(gnome, format!("copy\n{uri_file}\n{uri_folder}"));
+        assert_eq!(content.custom_type("application/x-kde-cutselection"), None);
+        let offer = rune::ClipboardOffer::from_content(content);
+        let formats = offer.formats();
+        assert!(formats.contains(&"x-special/gnome-copied-files"));
+        assert!(formats.contains(&"text/uri-list"));
+        let uri_list = offer.resolve("text/uri-list").expect("text/uri-list");
+        assert_eq!(
+            String::from_utf8(uri_list).unwrap(),
+            format!("{uri_file}\r\n{uri_folder}\r\n")
+        );
+
+        rt.update(|s: &mut SearchState, _tx| s.invoke_command(CommandId::Cut));
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.pending_copy.is_none(), "poll drained cut");
+        assert!(rt.state.clipboard_cut);
+        assert_eq!(rt.state.status, "Cut 2 item(s)");
+        let write = rt.take_copy_request().expect("cut request");
+        let content = write.content();
+        assert_eq!(content.files(), &[file.clone(), folder.clone()][..]);
+        let gnome = String::from_utf8(
+            content
+                .custom_type("x-special/gnome-copied-files")
+                .expect("GNOME cut marker")
+                .to_vec(),
+        )
+        .unwrap();
+        assert_eq!(gnome, format!("cut\n{uri_file}\n{uri_folder}"));
+        assert_eq!(
+            content.custom_type("application/x-kde-cutselection"),
+            Some(b"1".as_slice())
+        );
+
+        // Copy Path remains a text-only command.
+        rt.update(|s: &mut SearchState, _tx| s.invoke_command(CommandId::CopyPath));
+        rt.frame(1.0 / 60.0);
+        let write = rt.take_copy_request().expect("path copy request");
+        assert!(write.content().files().is_empty());
+        assert_eq!(write.content().text(), expected_text);
+    }
+
+    #[test]
+    fn dragging_results_out_carries_selected_or_pressed_files_with_raw_paths() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt as _;
+
+        let temp = tempfile::tempdir().unwrap();
+        let plain = temp.path().join("drag me.txt");
+        std::fs::write(&plain, b"alpha").unwrap();
+        let mut raw = temp.path().as_os_str().as_bytes().to_vec();
+        raw.extend_from_slice(b"/non-utf8-\xff.bin");
+        let weird = PathBuf::from(OsString::from_vec(raw));
+        std::fs::write(&weird, b"omega").unwrap();
+
+        let mut rt = headless();
+        rt.frame(0.0);
+        rt.set_os_drag(true);
+        override_rows(&mut rt, vec![file_row(&plain), file_row(&weird)]);
+        rt.update(|s: &mut SearchState, _tx| {
+            s.select_row(0, false, false);
+            s.select_row(1, true, false);
+        });
+        rt.frame(1.0 / 60.0);
+
+        // Details row: dragging a selected row carries the whole selection.
+        let expected_text = format!("{}\n{}", rt.state.rows[0].path, rt.state.rows[1].path);
+        let (x, y) = rt.find("row-name-0").expect("first result row");
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_move(x + 16.0, y);
+        let start = rt.take_drag_out().expect("details row drag-out");
+        assert_eq!(start.item.paths(), &[plain.clone(), weird.clone()][..]);
+        assert_eq!(start.item.plain_text(), Some(expected_text.as_str()));
+        assert_eq!(start.item.png_data(), None);
+        rt.pointer_up(x + 16.0, y);
+        rt.frame(1.0 / 60.0);
+
+        // Thumbnail tile: dragging an unselected tile carries only that item.
+        rt.update(|s: &mut SearchState, _tx| {
+            s.view_mode = ViewMode::LargeThumbnails;
+            s.select_single(1);
+        });
+        rt.frame(1.0 / 60.0);
+        let (tx, ty) = rt.find("tile-0").expect("first thumbnail tile");
+        rt.pointer_move(tx, ty);
+        rt.pointer_down(tx, ty);
+        rt.pointer_move(tx + 16.0, ty);
+        let start = rt.take_drag_out().expect("thumbnail tile drag-out");
+        assert_eq!(start.item.paths(), &[plain.clone()][..]);
+        rt.pointer_up(tx + 16.0, ty);
+        rt.frame(1.0 / 60.0);
+
+        // Preview pane visual: dragging it carries the focused file.
+        rt.update(|s: &mut SearchState, _tx| {
+            s.view_mode = ViewMode::Details;
+            s.show_preview = true;
+            s.select_single(0);
+        });
+        rt.frame(1.0 / 60.0);
+        let (px, py) = rt.find("preview-image").expect("preview visual");
+        rt.pointer_move(px, py);
+        rt.pointer_down(px, py);
+        rt.pointer_move(px + 16.0, py);
+        let start = rt.take_drag_out().expect("preview drag-out");
+        assert_eq!(start.item.paths(), &[plain.clone()][..]);
+        rt.pointer_up(px + 16.0, py);
+        rt.frame(1.0 / 60.0);
     }
 
     #[test]
